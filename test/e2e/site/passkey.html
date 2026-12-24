@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>passkey</title>
+<script>
+// 以網站的角度建立、登入並驗證 passkey
+const enc = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const sha256 = async (b) => new Uint8Array(await crypto.subtle.digest('SHA-256', b));
+const json = (b) => JSON.parse(new TextDecoder().decode(b));
+const random = () => crypto.getRandomValues(new Uint8Array(32));
+function rawSignature(der) { // DER → r||s
+  const d = new Uint8Array(der), out = new Uint8Array(64);
+  for (let i = 0, at = 2; i < 2; i++) {
+    const n = d.slice(at + 2, at + 2 + d[at + 1]);
+    at += 2 + d[at + 1];
+    const v = n.length > 32 ? n.slice(-32) : n;
+    out.set(v, 32 * (i + 1) - v.length);
+  }
+  return out;
+}
+async function register(name = 'alice', { userId = 1, exclude = [], selection = {} } = {}) {
+  const challenge = random();
+  const c = await navigator.credentials.create({ publicKey: { challenge, rp: { name: 'Test', id: 'localhost' }, user: { id: new Uint8Array([userId]), name, displayName: name },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }], excludeCredentials: exclude.map((id) => ({ type: 'public-key', id })), authenticatorSelection: selection } });
+  const cd = json(c.response.clientDataJSON);
+  window.publicKey = c.response.getPublicKey();
+  window.rawId = c.rawId;
+  return c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAttestationResponse && cd.type === 'webauthn.create' && cd.challenge === enc(challenge)
+    && cd.origin === location.origin && enc(c.rawId) === c.id && c.response.getPublicKeyAlgorithm() === -7 && c.toJSON().response.attestationObject === enc(c.response.attestationObject);
+}
+// 驗證成功回傳 user id
+async function signIn(allow = [], rpId = 'localhost') {
+  const challenge = random();
+  const { response: r, ...c } = await navigator.credentials.get({ publicKey: { challenge, rpId, allowCredentials: allow.map((id) => ({ type: 'public-key', id })) } });
+  const cd = json(r.clientDataJSON), auth = new Uint8Array(r.authenticatorData), hash = await sha256(r.clientDataJSON);
+  if (window.publicKey && allow.length) {
+    const key = await crypto.subtle.importKey('spki', window.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, rawSignature(r.signature), new Uint8Array([...auth, ...hash]))) throw new Error('簽章不對');
+  }
+  if (!(r instanceof AuthenticatorAssertionResponse) || cd.type !== 'webauthn.get' || cd.challenge !== enc(challenge) || enc(auth.slice(0, 32)) !== enc(await sha256(new TextEncoder().encode('localhost')))) throw new Error('內容不對');
+  return new Uint8Array(r.userHandle)[0];
+}
+// 不等結果,完成後放在 window.result
+const start = (fn, ...args) => { window.result = null; fn(...args).then((r) => { window.result = r; }, (e) => { window.result = e.name; }); };
+</script>

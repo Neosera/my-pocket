@@ -1,0 +1,63 @@
+"""Passkey:建立、登入、沒接手時的說明、網頁腳本不能代按"""
+from helpers import Store, answer_passkey, ok, texts, until, wait_text
+
+
+def run(ctx, sw):
+    page, store = ctx.new_page(), Store(sw)
+    count = lambda: len(store.get('passkeys') or [])
+    result = lambda: until(page, lambda: page.evaluate('window.result')) and page.evaluate('window.result')
+    def fresh():
+        page.goto(ctx.site + '/passkey.html')
+        page.wait_for_timeout(300)
+
+    fresh()
+    ok('宣告本機驗證器可用', page.evaluate('PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()'))
+    page.evaluate('start(signIn)')
+    wait_text(page, '裡沒有「localhost」')
+    ok('沒有 passkey 時說明原因', True)
+
+    fresh()
+    page.evaluate('start(register)')
+    answer_passkey(page, '收進口袋', '儲存')
+    ok('建立,內容符合規格', result() is True and count() == 1)
+    ok('自動建立所屬項目', [(l['urls'], l['username']) for l in store.get('logins')] == [(['https://localhost'], 'alice')], store.get('logins'))
+    page.evaluate('start(signIn, [rawId])')
+    answer_passkey(page, '用 passkey 登入', '登入')
+    ok('登入,簽章驗證通過', result() == 1 and store.get('passkeys')[0]['uses'] == 1, result())
+    page.evaluate('start(register, "alice", { exclude: [rawId] })')
+    answer_passkey(page, '收進口袋', '儲存')
+    ok('網站不允許重複時回報', result() == 'InvalidStateError' and '已經有 passkey' in texts(page) and count() == 1)
+
+    page.evaluate('start(signIn, [new Uint8Array([1]), new Uint8Array([2])])')
+    wait_text(page, '接受的 2 把之中')
+    ok('不在網站清單時說明', True)
+    fresh()
+    page.evaluate('start(signIn, [], "other.test")')
+    wait_text(page, '和目前網域不同')
+    ok('網域不同時說明', True)
+    fresh()
+    page.evaluate('() => { const f = document.createElement("iframe"); f.name = "f"; f.src = "/passkey.html"; document.body.append(f); }')
+    page.wait_for_timeout(600)
+    page.frame('f').evaluate('start(signIn)')
+    wait_text(page, '內嵌頁面(localhost)')
+    ok('iframe 的說明顯示在最上層', True)
+
+    fresh()
+    page.evaluate('start(register, "bot")')
+    wait_text(page, '收進口袋')
+    page.wait_for_timeout(400)
+    page.evaluate('() => { for (const e of document.documentElement.children) { if (e.shadowRoot) throw 1; e.click(); e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); } }')
+    page.wait_for_timeout(300)
+    ok('網頁腳本不能代按', count() == 1 and '收進口袋' in texts(page))
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+    ok('Esc 改用其他方式', count() == 1 and '收進口袋' not in texts(page))
+
+    fresh()
+    page.evaluate('start(register, "zoe", { userId: 9, selection: { authenticatorAttachment: "cross-platform" } })')
+    wait_text(page, '其他設備')
+    answer_passkey(page, '收進口袋', '儲存')
+    ok('網站要求其他設備時提醒', result() is True)
+    page.evaluate('window.publicKey = null; start(signIn)')
+    answer_passkey(page, '要用哪把', 'zoe')
+    ok('有多把時選一把登入', result() == 9, result())
