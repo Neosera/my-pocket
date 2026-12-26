@@ -1,6 +1,6 @@
 """瀏覽器測試:在暫存的 Chromium 設定檔裡載入擴充功能,不碰你自己的 Chrome。
 python test/e2e/run.py            全部
-python test/e2e/run.py ui backup  只跑這幾個(檔名去掉 test_)"""
+python test/e2e/run.py popup backup  只跑這幾個(檔名去掉 test_)"""
 import concurrent.futures, functools, http.server, importlib, json, os, pathlib, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
 

@@ -51,15 +51,45 @@
 
 ### 同時上傳到自己的 Google 雲端硬碟(選用)
 
-只上傳加密後的備份,而且只能存取 My Pocket 自己建立的檔案。你需要自己的 Google 用戶端 ID:
+只上傳加密後的備份,而且只能存取 My Pocket 自己建立的檔案。
 
-1. 在 [Google Cloud](https://console.cloud.google.com) 建立專案,啟用 **Google Drive API**。
-2. 在 Google Auth Platform 填應用程式名稱與電郵,對象選「外部」,並把自己的帳號加入測試使用者。
-3. 建立用戶端,類型選「Chrome 擴充功能」,項目 ID 貼上 My Pocket 的 ID(設定 → 自動備份 → 複製擴充功能 ID)。
-4. 打開 `manifest.json`,把 `換成你的用戶端 ID` 換成得到的 ID(`….apps.googleusercontent.com`),再重新載入擴充功能。**整個專案只有這一處要填。**
-5. 設定 → 自動備份 → 連接 Google 雲端硬碟。
+設定就是交換兩個 ID:把**擴充功能 ID** 交給 Google,換來**用戶端 ID**,填回 `manifest.json`。
 
-「測試」狀態的授權每 7 天失效。要長期使用,需要填首頁與隱私權政策的網址,再按「發布應用程式」。可以 fork 這個專案,用 GitHub Pages 發布 `docs/` 當作這兩個頁面。
+**1. 複製擴充功能 ID**
+
+在 `chrome://extensions` 的 My Pocket 卡片上就看得到,是 32 個小寫字母。啟用自動備份後,也可以在設定 → 自動備份裡一鍵複製。
+
+**2. 在 [Google Cloud](https://console.cloud.google.com) 取得用戶端 ID**
+
+1. 建立專案,名稱隨意。
+2. 搜尋並啟用 **Google Drive API**。
+3. 打開 **Google Auth Platform**,填應用程式名稱與電郵,對象選「外部」。
+4. 在「目標對象」把自己的 Gmail 加入測試使用者。
+5. 在「用戶端」建立用戶端,類型選「**Chrome 擴充功能**」,項目 ID 貼上剛才複製的 ID。
+6. 複製得到的用戶端 ID(`….apps.googleusercontent.com`)。
+
+**3. 填進 `manifest.json`**
+
+用記事本打開,只換這一行引號裡的字。整個專案只有這裡要改:
+
+```json
+"client_id": "換成你的用戶端 ID",
+```
+
+**4. 連接**
+
+在 `chrome://extensions` 重新載入 My Pocket,再到設定 → 自動備份 → 連接 Google 雲端硬碟。出現「Google 尚未驗證這個應用程式」是正常的,因為它是你自己建立的,繼續即可。
+
+**5. 取消 7 天限制**
+
+「測試」狀態的授權每 7 天失效,要重新連接。想長期使用,就發布應用程式:
+
+1. Fork 這個專案,在 Settings → Pages 選 `main` 分支的 `/docs`,得到自己的網頁。
+2. 在 Google Auth Platform 的「品牌」填入以下三項。不要上傳標誌,否則需要 Google 審核。
+   - 首頁:`https://你的帳號.github.io/my-pocket/`
+   - 隱私權政策:`https://你的帳號.github.io/my-pocket/privacy.html`
+   - 授權網域:`你的帳號.github.io`
+3. 在「目標對象」按「發布應用程式」,再到 My Pocket 停止上傳並重新連接一次。
 
 ## 會連到哪裡
 

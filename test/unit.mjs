@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { b64u, genPassword, hostOf, loginsFor, rpIdOk, safeOn, sameSite, totpCode } from '../lib.js';
+import { b64u, fixUrl, genPassword, hostOf, loginsFor, mainId, nameId, rpIdOk, safeOn, sameSite, splitIds, totpCode } from '../lib.js';
 import { linkPasskeys, mergeLogins, newLogin, parseBackup, parseLoginsCsv, trashLogin, trashPasskey, untrash } from '../store.js';
 import { createPasskey, findPasskeys, signPasskey } from '../passkey.js';
 import { newSecret, openSealed, readSealed, sealBackup } from '../backup.js';
@@ -25,6 +25,18 @@ test('驗證碼:RFC 6238 官方測試向量', async () => {
 test('密碼產生', () => {
   for (let i = 0; i < 200; i++) assert.match(genPassword(), /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).{20}$/);
   assert.match(genPassword(30, false), /^[a-zA-Z0-9]{30}$/);
+});
+
+test('網址補全', () => {
+  for (const [a, b] of [['example.com', 'https://example.com/'], ['https://example.com', 'https://example.com/'], [' example.com/login ', 'https://example.com/login'], ['http://old.example', 'http://old.example/'],
+    ['https://a.com/x?y=1', 'https://a.com/x?y=1'], ['localhost:8080', 'http://localhost:8080/'], ['192.168.1.1', 'http://192.168.1.1/'],
+    ['例子.tw', 'https://例子.tw/'], ['https://', ''], ['', ''], ['不是 網址', '不是 網址'], ['android://x@com.app', 'android://x@com.app']]) assert.equal(fixUrl(a), b, a);
+});
+
+test('電郵與用戶名', () => {
+  const m = 'a@example.com', n = 'alice', w = 'work@example.com';
+  for (const [a, b, username, email] of [[m, '', m, ''], ['', n, n, ''], [m, n, n, m], [n, m, n, m], [m, w, m, w], [n, 'al', n, 'al'], [m, m, m, ''], ['', '', '', '']]) assert.deepEqual(splitIds(a, b), { username, email });
+  for (const [username, email, mail, name] of [[m, '', m, m], [n, '', n, n], [n, m, m, n], ['', m, m, m], [m, w, m, m], ['', '', '', '']]) assert.deepEqual([mainId({ username, email }), nameId({ username, email })], [mail, name]);
 });
 
 test('網域比對(防釣魚)', () => {
@@ -111,9 +123,9 @@ test('垃圾桶:刪除後可完整還原', () => {
 });
 
 test('還原前檢查備份內容', () => {
-  for (const bad of ['x', 'null', '{}', '[]', '{"logins":{}}', '{"logins":[{"name":"沒有 id"}]}', '{"logins":[{"id":"\\"><b>"}]}', '{"logins":[],"passkeys":[{"id":"a"}]}', '{"logins":[],"trash":[{"id":"a","passkeys":[],"login":{"id":"<b>"}}]}']) assert.throws(() => parseBackup(bad), undefined, bad);
-  const d = parseBackup('{"logins":[{"id":"a","url":"https://a.com, b.com","host":"a.com"}],"folders":[{"id":"f","name":"n","color":"\\"><b>","icon":"<"}]}');
-  assert.deepEqual([d.logins[0].name, d.logins[0].urls, d.logins[0].password, 'host' in d.logins[0]], ['未命名', ['https://a.com', 'b.com'], '', false], '補齊缺少的欄位,相容舊格式');
+  for (const bad of ['x', 'null', '{}', '[]', '{"logins":{}}', '{"logins":[{"name":"沒有 id"}]}', '{"logins":[{"id":"a"}]}', '{"logins":[{"id":"\\"><b>"}]}', '{"logins":[],"passkeys":[{"id":"a"}]}', '{"logins":[],"trash":[{"id":"a","passkeys":[],"login":{"id":"<b>","urls":[]}}]}']) assert.throws(() => parseBackup(bad), undefined, bad);
+  const d = parseBackup('{"logins":[{"id":"a","urls":["https://a.com"]}],"folders":[{"id":"f","name":"n","color":"\\"><b>","icon":"<"}]}');
+  assert.deepEqual([d.logins[0].name, d.logins[0].urls, d.logins[0].password], ['未命名', ['https://a.com'], ''], '補齊缺少的欄位');
   assert.deepEqual([d.folders[0].color, d.folders[0].icon], ['#89CFF0', 'folder']);
 });
 

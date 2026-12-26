@@ -1,5 +1,5 @@
 // 彈窗主畫面:資料夾、列表、詳情、編輯、密碼產生器
-import { genPassword, hostOf, hostsOf, loginsFor, toUrl, totpCode } from './lib.js';
+import { fixUrl, genPassword, hostOf, hostsOf, idsOf, isMail, loginsFor, mainId, splitIds, toUrl, totpCode } from './lib.js';
 import { FOLDER_COLORS, newFolder, newLogin, TRASH_DAYS, trashLogin, trashPasskey } from './store.js';
 import { fetchIcon, loadIcons, saveIcons } from './favicon.js';
 import { $, ask, closeMenu, copy, esc, fmtTime, ic, openMenu, sheet, toast } from './ui.js';
@@ -29,12 +29,26 @@ function render() {
   $('#btn-mask').title = S.mask ? '隱私遮罩:開(滑過可偷看)' : '隱私遮罩:關';
   $('#btn-gen').classList.toggle('on', S.gen);
   paintSettingsButton();
-  if (!S.logins.some((l) => l.id === S.selected)) S.selected = (loginsFor(S.logins, S.host)[0] || visibleLogins()[0] || S.logins[0])?.id;
+  if (!S.logins.some((l) => l.id === S.selected)) S.selected = (loginsFor(visibleLogins(), S.host)[0] || visibleLogins()[0] || S.logins[0])?.id;
   renderFolders();
   renderList();
   if (S.editing) { if (form.of !== S.editing || !$('.edit')) renderEdit(); } // 表單已經在畫面上就不重畫,以免清掉輸入
   else if (S.gen) renderGenerator();
   else renderDetail();
+  if (!FULL) saveView();
+}
+
+// 小彈窗點到外面就會關掉,所以記住看到哪裡(只在記憶體),30 分鐘內再打開就回到原處。
+// 換到另一個有存帳號的網站時,改為顯示那個網站的帳號
+const RESUME_MS = 30 * 60000;
+const saveView = () => chrome.storage.session.set({ view: { t: Date.now(), host: S.host, selected: S.selected, folder: S.folder, query: S.query } });
+function resumeView(v) {
+  if (!v || Date.now() - v.t > RESUME_MS || (v.host !== S.host && loginsFor(S.logins, S.host).length)) return;
+  S.selected = v.selected;
+  S.query = $('#q').value = v.query;
+  if (v.folder === 'none' || S.folders.some((f) => f.id === v.folder)) S.folder = v.folder;
+  render();
+  $('.item.on')?.scrollIntoView({ block: 'nearest' });
 }
 
 function renderFolders() {
@@ -48,6 +62,8 @@ function renderFolders() {
     ${S.folders.length ? '' : '<div class="hint">按 + 建立資料夾,把鑰匙分門別類吧</div>'}`;
 }
 
+const kindOf = (v) => (isMail(v) ? '電郵' : '用戶名');
+const copyId = (v) => copy(v, `${kindOf(v)}已複製 ✨`);
 const emptyHtml = (title, text) => `<div class="empty"><div class="ei">${ic('key', 24)}</div><b>${title}</b>${text}</div>`;
 function avatar(l) {
   const host = hostsOf(l)[0] || '', src = icons[host]?.d;
@@ -57,15 +73,15 @@ function avatar(l) {
 function itemHtml(l) {
   const on = S.selected === l.id && !S.editing && !S.gen;
   return `<div class="item ${on ? 'on' : ''}" data-id="${l.id}" data-do="select" draggable="true">${avatar(l)}
-    <div class="tx"><b>${esc(l.name)}${passkeysOf(l).length ? ic('passkey', 13) : ''}${l.totp ? ic('clock', 13) : ''}</b><small>${esc(l.username || l.email || hostsOf(l)[0])}</small></div>
-    ${l.username ? `<button class="cb" data-do="copyUser" title="複製帳號">${ic('user', 16)}</button>` : ''}
+    <div class="tx"><b>${esc(l.name)}${passkeysOf(l).length ? ic('passkey', 13) : ''}${l.totp ? ic('clock', 13) : ''}</b><small>${esc(mainId(l) || hostsOf(l)[0])}</small></div>
+    ${mainId(l) ? `<button class="cb" data-do="copyId" title="複製${kindOf(mainId(l))}">${ic('user', 16)}</button>` : ''}
     ${l.password ? `<button class="cb" data-do="copyPassword" title="複製密碼">${ic('key', 16)}</button>` : ''}</div>`;
 }
 function renderList() {
   const list = visibleLogins();
-  const here = !S.query && !S.folder && loginsFor(S.logins, S.host)[0]; // 目前網站的帳號置頂
-  const rest = list.filter((l) => l !== here);
-  $('#items').innerHTML = (here ? `<div class="here">目前網站${itemHtml(here)}點一下網頁的登入框,就能自動填入喔</div>` : '') + rest.map(itemHtml).join('')
+  const here = S.query || S.folder ? [] : loginsFor(list, S.host); // 目前網站的帳號置頂
+  const rest = list.filter((l) => !here.includes(l));
+  $('#items').innerHTML = (here.length ? `<div class="here">目前網站${here.map(itemHtml).join('')}點一下網頁的登入框,就能自動填入喔</div>` : '') + rest.map(itemHtml).join('')
     || (S.query ? emptyHtml('暫時沒有找到這把鑰匙呢', '換個關鍵字再找找看')
       : S.folder ? emptyHtml('這個資料夾還是空的', '按上面的 + 新增一把鑰匙')
         : emptyHtml('口袋裡還空空的', '按上面的 + 新增第一把鑰匙,<br>或從右上角的設定匯入'));
@@ -82,7 +98,7 @@ const field = (icon, label, html, act, extra = '') => `<div class="field" ${act 
 function renderDetail() {
   const l = S.logins.find((x) => x.id === S.selected);
   if (!l) { $('#detail').innerHTML = emptyHtml('選一把鑰匙看看吧', '點左邊的項目,詳細資料會顯示在這裡'); return; }
-  const f = folderOf(l), shown = S.shownPw === l.id, mail = l.username.includes('@');
+  const f = folderOf(l), shown = S.shownPw === l.id;
   const secret = (v) => `<div class="mono secret">${esc(v)}</div>`;
   const passkey = (p) => {
     const open = S.openPk === p.id, kv = (k, v) => `<div class="kv"><span>${k}</span><span>${esc(v)}</span></div>`;
@@ -94,8 +110,7 @@ function renderDetail() {
     <div class="dh">${avatar(l)}<div class="tx"><h1>${esc(l.name)}</h1><button class="tag" data-do="move" title="移到資料夾" ${f ? `style="background:${f.color}44"` : ''}>${ic(f?.icon || 'folder', 12)}${esc(f?.name || '其他')}${ic('chev', 12)}</button></div>
       <button class="ibtn" data-do="edit" title="編輯">${ic('edit', 15)}</button><button class="ibtn" data-do="delete" title="刪除">${ic('trash', 15)}</button></div>
     <div class="cols"><div>
-      ${l.username ? field(mail ? 'mail' : 'user', mail ? '電郵' : '帳號', secret(l.username), 'copyUser') : ''}
-      ${l.email && l.email !== l.username ? field('mail', '電郵', secret(l.email), 'copyEmail') : ''}
+      ${idsOf(l).map((v, i) => field(isMail(v) ? 'mail' : 'user', kindOf(v), secret(v), i ? 'copyId2' : 'copyId')).join('')}
       ${l.password ? field('key', `密碼 ${strength(l.password)}`, shown ? secret(l.password) : `<div class="mono">${'•'.repeat(Math.min(l.password.length, 14))}</div>`, 'copyPassword',
     `<button class="cb" data-do="togglePassword" title="${shown ? '隱藏' : '顯示'}">${ic(shown ? 'eyeoff' : 'eye', 16)}</button>`) : ''}
       ${l.totp ? field('lock', '兩步驗證碼', '<div id="totp">······</div><div class="time"><i></i></div>', 'copyTotp', '<span class="sec" id="totp-sec"></span>') : ''}
@@ -156,37 +171,47 @@ function renderGenerator() {
 
 // ---------- 編輯 ----------
 const form = { of: null, was: '' }; // 目前表單屬於哪個項目、剛打開時的內容
-const urlRow = (u = '') => `<div class="inps"><input class="inp mono url" value="${esc(u)}" placeholder="https://example.com" autocomplete="off"><button class="ibtn" data-do="removeUrl" title="移除">${ic('x', 16)}</button></div>`;
+const urlRow = (u = '') => `<div class="inps"><input class="inp mono url" value="${esc(u)}" placeholder="https://" autocomplete="off"><button class="ibtn" data-do="removeUrl" title="移除">${ic('x', 16)}</button></div>`;
 function renderEdit() {
-  const l = S.editing;
+  const l = S.editing, [id = '', id2 = ''] = idsOf(l);
   const text = (id, label, value, attrs = '') => `<label class="lbl" for="f-${id}">${label}</label><input class="inp" id="f-${id}" value="${esc(value)}" autocomplete="off" ${attrs}>`;
   $('#detail').innerHTML = `<div class="edit">
-    <div class="edit-head"><button class="ibtn" data-do="cancelEdit" title="返回">${ic('back')}</button><h2>${S.logins.some((x) => x.id === l.id) ? '編輯' : '新增一把鑰匙'}</h2><button class="btn primary" data-do="saveEdit">儲存</button></div>
+    <div class="edit-head"><button class="ibtn" data-do="cancelEdit" title="返回">${ic('back')}</button><h2>${S.logins.some((x) => x.id === l.id) ? '編輯' : '新增一把鑰匙'}</h2><button class="btn primary" data-do="saveEdit" title="Ctrl+S">儲存</button></div>
     ${text('name', '名稱', l.name, 'placeholder="例如:Google"')}
-    ${text('username', '帳號', l.username, 'placeholder="使用者名稱或電郵"')}
-    ${text('email', '電郵(和帳號不同時才需要)', l.email)}
+    <label class="lbl" for="f-id" id="l-id"></label><div class="inps"><input class="inp id" id="f-id" value="${esc(id)}" autocomplete="off"><button class="ibtn" data-do="addId">${ic('plus', 16)}</button></div>
+    <div id="more-id" ${id2 ? '' : 'hidden'}><label class="lbl" for="f-id2" id="l-id2"></label><div class="inps"><input class="inp id" id="f-id2" value="${esc(id2)}" autocomplete="off"><button class="ibtn" data-do="removeId" title="移除">${ic('x', 16)}</button></div></div>
     <label class="lbl" for="f-password">密碼</label><div class="inps"><input class="inp mono" id="f-password" type="password" value="${esc(l.password)}" autocomplete="off"><button class="ibtn" data-do="showInput" title="顯示/隱藏">${ic('eye', 17)}</button><button class="ibtn" data-do="fillGenerated" title="產生強密碼">${ic('sparkle', 17)}</button></div>
     <label class="lbl">網址</label><div id="urls">${(l.urls.length ? l.urls : ['']).map(urlRow).join('')}</div>
     <button class="btn" data-do="addUrl">${ic('plus', 15)}加入網址</button>
     ${text('totp', '兩步驗證金鑰(Base32 或 otpauth:// 連結)', l.totp)}
     <label class="lbl" for="f-folder">資料夾</label><select class="inp" id="f-folder"><option value="">其他</option>${S.folders.map((f) => `<option value="${f.id}" ${l.folderId === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
     <label class="lbl" for="f-notes">備註</label><textarea class="inp" id="f-notes">${esc(l.notes)}</textarea></div>`;
+  paintIds();
   form.of = l;
   form.was = JSON.stringify(readForm());
 }
+// 依輸入的內容顯示是電郵還是用戶名;+ 用來加另一種
+function paintIds() {
+  const a = $('#f-id').value.trim(), b = $('#f-id2').value.trim(), other = a && !isMail(a) ? '電郵' : '用戶名';
+  $('#l-id').textContent = a ? kindOf(a) : '電郵/用戶名';
+  $('#l-id2').textContent = b ? kindOf(b) : other;
+  $('[data-do=addId]').title = '加入' + other;
+  $('[data-do=addId]').hidden = !$('#more-id').hidden;
+}
+const typedUrls = () => [...document.querySelectorAll('.url')].map((i) => i.value);
 function readForm() {
   const v = (id) => $('#f-' + id).value;
   return {
-    name: v('name').trim(), username: v('username').trim(), email: v('email').trim(), password: v('password'), totp: v('totp').trim(), notes: v('notes'),
-    urls: [...document.querySelectorAll('.url')].map((i) => i.value.trim()).filter(Boolean), folderId: v('folder') || undefined,
+    name: v('name').trim(), ...splitIds(v('id').trim(), v('id2').trim()), password: v('password'), totp: v('totp').trim(), notes: v('notes'),
+    urls: typedUrls().map(fixUrl).filter(Boolean), folderId: v('folder') || undefined,
   };
 }
 // 草稿:小彈窗點到外面就會被 Chrome 關掉,所以邊打邊記在記憶體(關閉 Chrome 就消失),下次打開接著編輯
-const saveDraft = () => chrome.storage.session.set({ draft: { t: Date.now(), item: { ...S.editing, ...readForm() } } });
+const saveDraft = () => chrome.storage.session.set({ draft: { t: Date.now(), item: { ...S.editing, ...readForm(), urls: typedUrls() } } }); // 網址可能才打一半,先不補全
 const clearDraft = () => chrome.storage.session.remove('draft');
 async function resumeDraft() {
   const { draft } = await chrome.storage.session.get('draft');
-  if (!draft || Date.now() - draft.t > 30 * 60000) return;
+  if (!draft || Date.now() - draft.t > RESUME_MS) return;
   S.editing = draft.item;
   render();
   form.was = ''; // 還沒儲存過,離開前要問
@@ -201,17 +226,16 @@ async function leaveEdit() {
   return true;
 }
 async function saveEdit() {
-  const l = S.editing, { id } = l, f = readForm();
+  const l = S.editing, f = { ...readForm(), modified: Date.now() };
   if (f.totp) try { await totpCode(f.totp); } catch { return toast('這串兩步驗證金鑰好像不太對'); }
   f.name ||= hostOf(f.urls[0] || '') || '未命名';
-  const item = { ...l, ...f, modified: Date.now() };
   S.editing = null;
-  S.selected = id;
+  S.selected = l.id;
   try {
     await change(({ logins }) => {
-      const old = logins.find((x) => x.id === id);
-      if (old) Object.assign(old, f, { modified: item.modified });
-      else logins.push(item);
+      const old = logins.find((x) => x.id === l.id);
+      if (old) Object.assign(old, f);
+      else logins.push({ ...l, ...f });
     });
   } catch { // 留在表單,草稿也還在
     S.editing = l;
@@ -304,9 +328,9 @@ const ACTIONS = {
   editFolder: (l, b) => folderSheet(S.folders.find((f) => f.id === b.closest('.folder').dataset.folder)),
 
   async select(l) { if (await leaveEdit()) { S.selected = l.id; S.shownPw = null; S.gen = false; render(); } },
-  copyUser: (l) => copy(l.username, '帳號已複製 ✨'),
+  copyId: (l) => copyId(idsOf(l)[0]),
+  copyId2: (l) => copyId(idsOf(l)[1]),
   copyPassword: (l) => copy(l.password, '密碼已複製 ✨'),
-  copyEmail: (l) => copy(l.email),
   copyNotes: (l) => copy(l.notes),
   copyTotp: (l) => totpCode(l.totp).then((t) => copy(t.code, '驗證碼已複製 ✨'), () => toast('金鑰好像不太對')),
   togglePassword(l) { S.shownPw = S.shownPw ? null : l.id; render(); },
@@ -327,6 +351,8 @@ const ACTIONS = {
 
   async cancelEdit() { if (await leaveEdit()) render(); },
   saveEdit,
+  addId() { $('#more-id').hidden = false; paintIds(); $('#f-id2').focus(); },
+  removeId() { $('#f-id2').value = ''; $('#more-id').hidden = true; paintIds(); saveDraft(); },
   addUrl() { $('#urls').insertAdjacentHTML('beforeend', urlRow()); $('#urls').lastElementChild.firstElementChild.focus(); },
   removeUrl(l, b) { b.parentElement.remove(); if (!$('.url')) ACTIONS.addUrl(); saveDraft(); },
   showInput() { const i = $('#f-password'); i.type = i.type === 'password' ? 'text' : 'password'; },
@@ -338,7 +364,7 @@ $('main').addEventListener('click', (e) => {
 });
 $('main').addEventListener('input', (e) => {
   if (e.target.id === 'q') { S.query = e.target.value; S.gen = false; render(); }
-  else if (e.target.closest('.edit')) saveDraft();
+  else if (e.target.closest('.edit')) { paintIds(); saveDraft(); }
   else if (e.target.id === 'gen-symbols') { G.symbols = e.target.checked; ACTIONS.genNew(); }
   else if (e.target.id === 'gen-len') {
     G.len = +e.target.value; // 拖動中不重畫滑桿
@@ -347,6 +373,9 @@ $('main').addEventListener('input', (e) => {
     $('.row .sec').textContent = G.len;
   }
 });
+
+// 離開網址欄時補全
+$('main').addEventListener('focusout', ({ target: i }) => { if (i.matches('.url')) i.value = fixUrl(i.value); });
 
 $('.search span').innerHTML = ic('search', 16);
 $('#btn-add').innerHTML = ic('plus', 20);
@@ -360,15 +389,21 @@ $('#btn-gen').onclick = async () => { if (await leaveEdit()) { S.gen = !S.gen; r
 $('#btn-add').onclick = async () => {
   if (!await leaveEdit()) return;
   S.gen = false;
-  S.editing = newLogin({ urls: S.site ? [S.site] : [], folderId: S.folders.find((f) => f.id === S.folder)?.id });
+  S.editing = newLogin({ urls: S.site ? [fixUrl(S.site)] : [], folderId: S.folders.find((f) => f.id === S.folder)?.id });
   render();
 };
 
+// 編輯時:Enter 只完成目前這一欄,Ctrl+S 才儲存整筆。
 // Esc 只關最上面那一層;不攔的話 Chrome 會把整個小彈窗關掉
 document.addEventListener('keydown', async (e) => {
   if (e.isComposing) return; // 輸入法選字中
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
-  if (e.key === 'Enter' && !dialog && e.target.matches('.edit input')) return saveEdit();
+  if (e.key === 'Enter' && !dialog && e.target.matches('.edit input')) return e.target.blur();
+  if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault(); // 不要跳出 Chrome 的「另存網頁」
+    if (!dialog && !e.repeat) saveEdit();
+    return;
+  }
   if (e.key !== 'Escape' || !(dialog || $('.pop') || S.editing || S.query)) return;
   e.preventDefault();
   if (dialog) dialog.close();
@@ -379,7 +414,9 @@ document.addEventListener('keydown', async (e) => {
 
 onChange(render);
 icons = await loadIcons((await chrome.storage.local.get({ logins: [] })).logins.map((l) => hostsOf(l)[0]));
+const { view } = await chrome.storage.session.get('view'); // 要在第一次畫面之前讀,畫了就會被蓋掉
 await load();
+resumeView(view);
 await resumeDraft();
 const task = new URLSearchParams(location.search).get('do');
 if (task) {

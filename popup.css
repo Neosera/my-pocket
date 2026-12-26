@@ -14,6 +14,7 @@ svg { display: block; flex: none; fill: none; stroke: currentColor; stroke-width
 a { color: var(--blue-d); text-decoration: none; }
 h1, h2, h3 { margin: 0; word-break: break-word; }
 .sp { flex: 1; }
+[hidden] { display: none !important; }
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-thumb { background: #E4DDD8; border-radius: 3px; }
 

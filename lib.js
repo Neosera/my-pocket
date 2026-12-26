@@ -11,6 +11,15 @@ export const toUrl = (s) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : 'https://'
 export function hostOf(url) {
   try { return new URL(toUrl(url)).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
 }
+// 補全使用者輸入的網址:example.com → https://example.com/(本機與區網用 http)。看不懂的保持原樣
+export function fixUrl(s) {
+  s = s.trim();
+  if (/^(https?:\/\/)?$/i.test(s)) return '';
+  const host = hostOf(s);
+  if (!host) return s;
+  if (!s.includes('://')) s = (isLocalHost(host) ? 'http://' : 'https://') + s;
+  return /^https?:\/\/[^/?#]+$/i.test(s) ? s + '/' : s;
+}
 export const hostsOf = (l) => l.urls.map(hostOf).filter(Boolean);
 
 // 2 = 完全相同,1 = 同一個可註冊網域(a.example.co.uk ≈ example.co.uk),0 = 不符。
@@ -41,6 +50,17 @@ export function rpIdOk(rpId, host) {
   if (!rpId || !host) return false;
   const reg = regDomain(host);
   return rpId === host || (host.endsWith('.' + rpId) && (rpId === reg || rpId.endsWith('.' + reg)));
+}
+
+// ---------- 電郵與用戶名 ----------
+// 一個項目可以有電郵、用戶名,或兩者都有。只有一個時存在 username
+export const isMail = (s) => s.includes('@');
+export const idsOf = (l) => [...new Set([l.username, l.email])].filter(Boolean).sort((a, b) => isMail(b) - isMail(a)); // 電郵在前
+export const mainId = (l) => idsOf(l)[0] || '';
+export const nameId = (l) => idsOf(l).find((v) => !isMail(v)) || mainId(l);
+export function splitIds(a, b) {
+  const l = { username: a, email: b }, username = nameId(l);
+  return { username, email: idsOf(l).find((v) => v !== username) || '' };
 }
 
 // ---------- 密碼產生 ----------

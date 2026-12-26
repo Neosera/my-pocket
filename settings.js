@@ -1,4 +1,5 @@
 // 設定選單:自動備份、Google 雲端、還原、匯入、垃圾桶
+import { mainId } from './lib.js';
 import { mergeLogins, parseBackup, parseLoginsCsv, TRASH_DAYS, untrash } from './store.js';
 import { needsCare, openSealed, readSealed } from './backup.js';
 import { ready as cloudReady } from './cloud.js';
@@ -158,7 +159,7 @@ function backupSheet() {
 // ---------- 垃圾桶 ----------
 function trashSheet() {
   const row = (x) => {
-    const info = [x.login?.username || x.passkeys[0]?.userName, x.passkeys.length && '含 passkey', `剩 ${Math.max(1, Math.ceil(TRASH_DAYS - (Date.now() - x.t) / 864e5))} 天`];
+    const info = [(x.login && mainId(x.login)) || x.passkeys[0]?.userName, x.passkeys.length && '含 passkey', `剩 ${Math.max(1, Math.ceil(TRASH_DAYS - (Date.now() - x.t) / 864e5))} 天`];
     return `<div class="tr" data-id="${esc(x.id)}"><div class="tx"><b>${esc(x.name)}</b><small>${esc(info.filter(Boolean).join(' · '))}</small></div>
       <button class="btn" data-do="back">還原</button><button class="cb" data-do="kill" title="永久刪除">${ic('trash', 15)}</button></div>`;
   };

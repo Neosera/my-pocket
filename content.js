@@ -16,16 +16,16 @@
     #btn:hover{transform:scale(1.12);border-color:#F2A7BE}#btn svg{width:16px;height:16px}
     #menu,#bar{border-radius:16px;box-shadow:0 12px 32px #38323426;font-size:13.5px;line-height:1.5}
     #menu{min-width:260px;max-width:360px;padding:6px}
-    #bar{top:14px;right:14px;min-width:260px;max-width:380px;padding:12px 14px}
+    #bar{top:14px;right:14px;min-width:260px;max-width:380px;max-height:calc(100vh - 28px);overflow:auto;padding:12px 14px}
     .item{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;cursor:pointer}
     .item:hover{background:#F6F2EF}.item.off{color:#8C8285;cursor:default;background:none}
     .av{width:32px;height:32px;border-radius:10px;background:#FDEEF3;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none;text-transform:uppercase}
     .tx{min-width:0;word-break:break-word}.tx b,.tx small{display:block}.tx small{color:#8C8285;font-size:11.5px}
     .head{display:flex;align-items:center;gap:8px;font-size:14px}.head svg{flex:none}
     .line{margin-top:6px;padding:6px 10px;background:#F6F2EF;border-radius:10px;font-size:12px;word-break:break-all}
-    .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+    .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:12px}
     button{cursor:pointer;outline:none;color:#383234}button:focus-visible{box-shadow:0 0 0 2px #89CFF0}
-    .acts button{border:0;border-radius:10px;padding:7px 16px;font-size:13px;font-weight:700;background:#F6F2EF}
+    .acts button{max-width:100%;word-break:break-word;border:0;border-radius:10px;padding:7px 16px;font-size:13px;font-weight:700;background:#F6F2EF}
     .acts .ok{background:#F2A7BE}.acts .ok:hover{background:#ec94b0}
     dialog{width:340px;max-width:calc(100vw - 32px);padding:18px;border:1px solid #EFEAE6;border-radius:20px;background:#FFFDFB;color:#383234;box-shadow:0 16px 48px #38323440;font-size:13.5px;line-height:1.5}
     dialog::backdrop{background:#38323455}dialog .head{font-size:16px}
@@ -147,7 +147,7 @@
   const isOtp = (i) => ['text', 'tel', 'number'].includes(i.type) &&
     (i.autocomplete === 'one-time-code' || /otp|totp|2fa|mfa|verif|one.?time|驗證碼|验证码|security.?code/i.test(hint(i)));
   const isUser = (i) => ['text', 'email', 'tel'].includes(i.type) && !isOtp(i) &&
-    (i.type === 'email' || /username|email/.test(i.autocomplete) || /user|login|email|account|mail|phone|帳號|账号|信箱|手機/i.test(hint(i)));
+    (i.type === 'email' || /username|email/.test(i.autocomplete) || /user|login|account|mail|phone|帳號|账号|用戶|用户|使用者|電郵|邮箱|郵箱|信箱|手機/i.test(hint(i)));
   const inputs = (scope, ok) => [...scope.querySelectorAll('input')].filter((i) => ok(i) && !i.disabled && isVisible(i));
   const passwords = (scope) => inputs(scope, (i) => i.type === 'password');
   const isRegister = (scope) => { const p = passwords(scope); return p.length >= 2 || p.some((i) => i.autocomplete === 'new-password'); };
@@ -177,11 +177,15 @@
     setNative.call(i, v);
     for (const t of ['input', 'change']) i.dispatchEvent(new Event(t, { bubbles: true }));
   }
-  function fillLogin(scope, { username, email, password }) {
+  // 欄位是不是只要用戶名;沒寫清楚就當作要電郵
+  function wantsName(i) {
+    const text = [hint(i), ...[...(i.labels || [])].map((n) => n.textContent)].join(' ');
+    return i.type !== 'email' && !/mail|電郵|邮箱|郵箱|郵件|邮件|信箱/i.test(text + i.autocomplete) && /user.?(name|id)|nick.?name|用戶名|用户名|使用者/i.test(text);
+  }
+  function fillLogin(scope, { mail, name, password }) {
     const [pw] = passwords(scope), user = userField(scope, pw);
     if (user) {
-      const wantsMail = user.type === 'email' || /mail/i.test([user.name, user.id, user.autocomplete].join(' '));
-      const v = (wantsMail && email) || username || email;
+      const v = wantsName(user) ? name : mail;
       if (v) setVal(user, v);
     }
     if (pw && password) setVal(pw, password);
@@ -216,7 +220,7 @@
     const otp = mode === 'otp';
     if (otp) list = list.filter((l) => l.hasTotp);
     if (list.length || auto) {
-      return list.map((l) => menuItem(l.name, l.username, async () => {
+      return list.map((l) => menuItem(l.name, l.user, async () => {
         if (otp) setVal(input, await send({ type: 'totp', id: l.id }));
         else fillLogin(scope, await send({ type: 'fill', id: l.id }));
       }));
@@ -260,10 +264,17 @@
     if (!isTop) return;
     const p = await send({ type: 'peekPending' }).catch(() => null); // 擴充功能剛更新過就沒有回應,不打擾
     if (!p || p.mode === 'none') return;
+    const drop = ['忽略', '', () => send({ type: 'dropPending', id: p.id }).catch(() => {})];
+    const save = (to, done = '已收進口袋 ✨') => send({ type: 'savePending', id: p.id, to }).then(() => showBar(done), (e) => showBar('沒有存成功:' + e.message));
+    if (p.mode === 'ask') {
+      return showBar('這組密碼是哪個帳號的?', ['沒有抓到帳號,請選一個', `網站:${p.site}`], [
+        ...p.choices.map((c) => [`更新 ${c.label}`, 'ok', () => save(c.id)]),
+        ['另存新的', '', () => save(undefined, '已另存,請到 My Pocket 補上帳號')], drop,
+      ], 30000);
+    }
     const upd = p.mode === 'update';
     showBar(upd ? '要更新這組密碼嗎?' : '要把這組帳號收進口袋嗎?', [p.username && `帳號:${p.username}`, `網站:${p.site}`].filter(Boolean), [
-      ['忽略', '', () => send({ type: 'dropPending', id: p.id }).catch(() => {})],
-      [upd ? '更新' : '儲存', 'ok', () => send({ type: 'savePending', id: p.id }).then(() => showBar('已收進口袋 ✨'), (e) => showBar('沒有存成功:' + e.message))],
+      drop, [upd ? '更新' : '儲存', 'ok', () => save()],
     ], 20000);
   }
   function capture(scope) {

@@ -93,6 +93,7 @@ def wait_text(page, text):
 
 
 def click_shadow(page, text):
+    wait_text(page, text)
     q = next(b for tag, t, b in shadow(page) if tag in ('BUTTON', 'B') and t == text)
     page.mouse.click((q[0] + q[4]) / 2, (q[1] + q[5]) / 2)
     page.wait_for_timeout(300)

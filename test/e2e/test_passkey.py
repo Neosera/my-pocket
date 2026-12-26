@@ -20,7 +20,7 @@ def run(ctx, sw):
     page.evaluate('start(register)')
     answer_passkey(page, '收進口袋', '儲存')
     ok('建立,內容符合規格', result() is True and count() == 1)
-    ok('自動建立所屬項目', [(l['urls'], l['username']) for l in store.get('logins')] == [(['https://localhost'], 'alice')], store.get('logins'))
+    ok('自動建立所屬項目', [(l['urls'], l['username']) for l in store.get('logins')] == [(['https://localhost/'], 'alice')], store.get('logins'))
     page.evaluate('start(signIn, [rawId])')
     answer_passkey(page, '用 passkey 登入', '登入')
     ok('登入,簽章驗證通過', result() == 1 and store.get('passkeys')[0]['uses'] == 1, result())

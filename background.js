@@ -1,5 +1,5 @@
 // 背景:唯一能讀寫密碼庫的地方,網頁裡的內容腳本只能透過訊息要求
-import { genPassword, hostOf, loginsFor, rpIdOk, safeOn, sameSite, totpCode } from './lib.js';
+import { fixUrl, genPassword, hostOf, idsOf, loginsFor, mainId, nameId, rpIdOk, safeOn, sameSite, totpCode } from './lib.js';
 import { getData, linkPasskeys, newLogin, update } from './store.js';
 import { createPasskey, findPasskeys, signPasskey } from './passkey.js';
 import * as backup from './backup.js';
@@ -31,14 +31,11 @@ async function readPending(sender) {
 const clearPending = (tabId) => chrome.storage.session.remove(pendingKey(tabId));
 chrome.tabs.onRemoved.addListener(clearPending);
 
-// 這組帳密是新的(new)、要更新哪一筆(update),還是已經存過(none)
+// 這組帳密是新的(new)、已經存過(none)、要更新(update),還是沒抓到帳號、要讓使用者從 choices 選(ask)
 function matchPending(p, logins) {
-  const user = p.username.toLowerCase(), found = loginsFor(logins, p.host);
-  const login = user
-    ? found.find((l) => [l.username, l.email].some((v) => v?.toLowerCase() === user))
-    // 這一步沒抓到帳號(只有密碼欄):已有相同密碼就不打擾
-    : found.find((l) => l.password === p.password) || (found.length === 1 ? found[0] : undefined);
-  return { login, mode: !login ? 'new' : login.password === p.password ? 'none' : 'update' };
+  const user = p.username.toLowerCase();
+  const choices = loginsFor(logins, p.host).filter((l) => !user || idsOf(l).some((v) => v.toLowerCase() === user));
+  return { choices, mode: !choices.length ? 'new' : choices.some((l) => l.password === p.password) ? 'none' : user ? 'update' : 'ask' };
 }
 
 // ---------- Passkey ----------
@@ -54,12 +51,12 @@ const pageHandlers = {
   async listForHost(m, sender) {
     const { origin, host } = pageOf(sender);
     const all = loginsFor((await getData()).logins, host), safe = all.filter((l) => safeOn(l, origin));
-    return { list: safe.map((l) => ({ id: l.id, name: l.name, username: l.username, hasTotp: !!l.totp })), blocked: all.length - safe.length };
+    return { list: safe.map((l) => ({ id: l.id, name: l.name, user: mainId(l), hasTotp: !!l.totp })), blocked: all.length - safe.length };
   },
   fill: ({ id }, sender) => update((d) => {
     const l = loginFor(d.logins, id, sender);
     l.lastFill = Date.now();
-    return { username: l.username, email: l.email, password: l.password };
+    return { mail: mainId(l), name: nameId(l), password: l.password };
   }),
   totp: async ({ id }, sender) => (await totpCode(loginFor((await getData()).logins, id, sender).totp)).code,
   gen: () => genPassword(),
@@ -80,17 +77,20 @@ const pageHandlers = {
   async peekPending(m, sender) {
     const p = await readPending(sender);
     if (!p?.password) return { mode: 'none' };
-    const { mode } = matchPending(p, (await getData()).logins);
+    const { mode, choices } = matchPending(p, (await getData()).logins);
     if (mode === 'none') await clearPending(sender.tab.id);
-    return { mode, id: p.id, site: p.host, username: p.username };
+    return { mode, id: p.id, site: p.host, username: p.username, choices: choices.map((l) => ({ id: l.id, label: mainId(l) || l.name })) };
   },
-  async savePending({ id }, sender) {
+  // to:沒抓到帳號時,使用者選擇要更新的那一筆;沒有就另存新的
+  async savePending({ id, to }, sender) {
     const p = await readPending(sender);
     if (p?.id !== id) throw new Error('這組密碼已過期,請重新登入一次');
     await update(({ logins }) => {
-      const { mode, login } = matchPending(p, logins);
-      if (mode === 'update') Object.assign(login, { password: p.password, modified: Date.now() });
-      else if (mode === 'new') logins.push(newLogin({ name: p.host, urls: [p.url], username: p.username, password: p.password }));
+      const { mode, choices } = matchPending(p, logins);
+      const login = choices.find((l) => (to ? l.id === to : mode === 'update'));
+      if (to && !login) throw new Error('找不到這個帳號');
+      if (login) Object.assign(login, { password: p.password, modified: Date.now() });
+      else if (mode !== 'none') logins.push(newLogin({ name: p.host, urls: [fixUrl(p.url)], username: p.username, password: p.password }));
     });
     await clearPending(sender.tab.id);
   },

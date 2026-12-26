@@ -1,6 +1,6 @@
 // 密碼庫:讀寫、垃圾桶、passkey 歸屬、還原與匯入
 // login:{ id, name, urls[], username, email, password, totp, notes, folderId?, created, modified?, lastFill? }
-import { hostOf, hostsOf, loginsFor } from './lib.js';
+import { hostOf, hostsOf, idsOf, isMail, loginsFor } from './lib.js';
 
 export const KEYS = ['logins', 'passkeys', 'folders', 'trash'];
 export const TRASH_DAYS = 90;
@@ -50,11 +50,11 @@ export function untrash(d, id) {
 // 同網站的項目中,帳號 user 屬於哪一筆。看得出是不同帳號,或有多個可能時,回傳 undefined
 function ownerOf(logins, user) {
   const u = (user || '').toLowerCase();
-  const ids = (l) => [l.username, l.email].filter(Boolean).map((v) => v.toLowerCase());
+  const ids = (l) => idsOf(l).map((v) => v.toLowerCase());
   const exact = logins.find((l) => u && ids(l).includes(u));
   if (exact) return exact;
   // 同為電郵(或同為一般名稱)卻不相等 → 不同帳號;種類不同(例如網站給的是內部代號)則無法判斷
-  const maybe = logins.filter((l) => !u || !ids(l).some((v) => v.includes('@') === u.includes('@')));
+  const maybe = logins.filter((l) => !u || !ids(l).some((v) => isMail(v) === isMail(u)));
   return maybe.length === 1 ? maybe[0] : undefined;
 }
 // 讓每把 passkey 都屬於一個項目,沒有就建立。回傳是否有變動
@@ -75,7 +75,7 @@ export function linkPasskeys(d) {
   for (const p of d.passkeys) {
     if (d.logins.some((l) => l.id === p.loginId)) continue;
     let l = ownerOf(loginsFor(d.logins, hostOf(p.rpId)), p.userName);
-    if (!l) d.logins.push(l = newLogin({ name: p.rpName || p.rpId, urls: ['https://' + p.rpId], username: p.userName || '' }));
+    if (!l) d.logins.push(l = newLogin({ name: p.rpName || p.rpId, urls: [`https://${p.rpId}/`], username: p.userName || '' }));
     p.loginId = l.id;
     changed = true;
   }
@@ -89,11 +89,11 @@ export function parseBackup(text) {
   const check = (list, ok = () => true) => {
     if (!Array.isArray(list) || !list.every((x) => /^[\w-]{1,200}$/.test(x?.id ?? '') && ok(x))) throw new Error('不是 My Pocket 的備份檔');
   };
+  const checkLogins = (list) => check(list, (l) => Array.isArray(l.urls));
   const checkKeys = (list) => check(list, (p) => typeof p.rpId === 'string' && p.jwk);
-  check(logins); checkKeys(passkeys); check(folders); check(trash);
-  for (const x of trash) { checkKeys(x.passkeys); if (x.login) check([x.login]); }
-  // 舊版備份把網址存成一個字串 url
-  const login = ({ url, host, ...l }) => newLogin({ ...l, name: String(l.name || '未命名'), urls: Array.isArray(l.urls) ? l.urls.map(String) : splitUrls(url) });
+  checkLogins(logins); checkKeys(passkeys); check(folders); check(trash);
+  for (const x of trash) { checkKeys(x.passkeys); if (x.login) checkLogins([x.login]); }
+  const login = (l) => newLogin({ ...l, name: String(l.name || '未命名'), urls: l.urls.map(String) });
   return {
     logins: logins.map(login),
     passkeys,
@@ -103,7 +103,7 @@ export function parseBackup(text) {
 }
 
 // ---------- CSV 匯入 ----------
-const splitUrls = (s) => [...new Set(String(s || '').split(/[\s,;]+/).filter((u) => u.includes('://') || u.includes('.')))];
+const splitUrls = (s) => [...new Set(s.split(/[\s,;]+/).filter((u) => u.includes('://') || u.includes('.')))];
 function parseCsv(text) {
   const rows = [[]];
   let cell = '', quoted = false;
